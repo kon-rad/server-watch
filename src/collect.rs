@@ -32,7 +32,7 @@ pub fn collect(ctx: &Ctx) -> Snapshot {
     uptime(&mut s);
     logins(&mut s);
     if on("ports") {
-        ports(&mut s);
+        ports(&mut s, ctx.cfg);
     }
     if on("authkeys") {
         authkeys(&mut s);
@@ -435,8 +435,36 @@ fn logins(s: &mut Snapshot) {
 
 // ---------- listening ports ----------
 
-/// `ss -H -tulnp` lines to (key "tcp/22/public", detail "sshd").
-pub fn parse_ss(s: &str) -> Vec<(String, String)> {
+/// One listening socket.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listener {
+    pub proto: &'static str,
+    pub port: u32,
+    pub scope: &'static str,
+    pub proc: String,
+    pub local: String,
+}
+
+impl Listener {
+    /// Baseline key. Fixed ports are keyed by number ("tcp/22/public"). Ports at or above
+    /// `ephemeral_from` are keyed by process ("tcp/ephemeral/public by rapportd"), because
+    /// macOS and systemd services pick a fresh high port on every restart and a per-number key
+    /// would report each one as new. 0 disables the ephemeral rule.
+    pub fn key(&self, ephemeral_from: u32) -> String {
+        if ephemeral_from > 0 && self.port >= ephemeral_from {
+            format!("{}/ephemeral/{} by {}", self.proto, self.scope, self.proc)
+        } else {
+            format!("{}/{}/{}", self.proto, self.port, self.scope)
+        }
+    }
+
+    pub fn detail(&self) -> String {
+        format!("{} on {}", self.proc, self.local)
+    }
+}
+
+/// `ss -H -tulnp` lines.
+pub fn parse_ss(s: &str) -> Vec<Listener> {
     let mut v = Vec::new();
     for l in s.lines() {
         let f: Vec<&str> = l.split_whitespace().collect();
@@ -452,16 +480,21 @@ pub fn parse_ss(s: &str) -> Vec<(String, String)> {
         let Some((addr, port)) = local.rsplit_once(':') else {
             continue;
         };
-        let scope = scope_of(addr);
+        let Ok(port) = port.parse::<u32>() else {
+            continue;
+        };
         let proc = f
             .get(6..)
             .map(|p| p.join(" "))
             .and_then(|p| p.split('"').nth(1).map(String::from))
             .unwrap_or_else(|| "unknown process".into());
-        v.push((
-            format!("{proto}/{port}/{scope}"),
-            format!("{proc} on {local}"),
-        ));
+        v.push(Listener {
+            proto,
+            port,
+            scope: scope_of(addr),
+            proc,
+            local: local.to_string(),
+        });
     }
     v
 }
@@ -480,7 +513,7 @@ fn scope_of(addr: &str) -> &'static str {
 }
 
 /// macOS `lsof -nP -iTCP -sTCP:LISTEN` lines.
-pub fn parse_lsof(s: &str) -> Vec<(String, String)> {
+pub fn parse_lsof(s: &str) -> Vec<Listener> {
     let mut v = Vec::new();
     for l in s.lines().skip(1) {
         let f: Vec<&str> = l.split_whitespace().collect();
@@ -494,16 +527,30 @@ pub fn parse_lsof(s: &str) -> Vec<(String, String)> {
         let Some((addr, port)) = name.rsplit_once(':') else {
             continue;
         };
+        let Ok(port) = port.parse::<u32>() else {
+            continue;
+        };
         let addr = if addr == "*" { "0.0.0.0" } else { addr };
-        v.push((
-            format!("tcp/{port}/{}", scope_of(addr)),
-            format!("{} on {name}", f[0]),
-        ));
+        v.push(Listener {
+            proto: "tcp",
+            port,
+            scope: scope_of(addr),
+            proc: f[0].to_string(),
+            local: name.to_string(),
+        });
     }
     v
 }
 
-fn ports(s: &mut Snapshot) {
+/// Listeners to (baseline key, detail), dropping ignored processes.
+pub fn port_facts(rows: &[Listener], cfg: &Config) -> Vec<(String, String)> {
+    rows.iter()
+        .filter(|l| !cfg.ports_ignore.iter().any(|p| p == &l.proc))
+        .map(|l| (l.key(cfg.ports_ephemeral_from), l.detail()))
+        .collect()
+}
+
+fn ports(s: &mut Snapshot, cfg: &Config) {
     let rows = if LINUX {
         out("ss", &["-H", "-tulnp"], 10).map(|o| parse_ss(&o))
     } else {
@@ -513,12 +560,12 @@ fn ports(s: &mut Snapshot) {
     s.fact_set("ports");
     let public = rows
         .iter()
-        .filter(|(k, _)| k.ends_with("/public"))
-        .map(|(k, _)| k.clone())
+        .filter(|l| l.scope == "public")
+        .map(|l| l.key(0))
         .collect::<std::collections::BTreeSet<_>>()
         .len();
     s.metric("ports_public", public as u64);
-    for (k, d) in rows {
+    for (k, d) in port_facts(&rows, cfg) {
         s.fact("ports", k, d);
     }
 }
@@ -1080,18 +1127,42 @@ mod tests {
     fn ss_scopes_and_process() {
         let s = "tcp LISTEN 0 4096 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\ntcp LISTEN 0 4096 127.0.0.1:5432 0.0.0.0:*\ntcp LISTEN 0 4096 [::]:22 [::]:*\nudp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\n";
         let v = parse_ss(s);
-        assert_eq!(v[0], ("tcp/22/public".into(), "sshd on 0.0.0.0:22".into()));
-        assert_eq!(v[1].0, "tcp/5432/local");
-        assert_eq!(v[2].0, "tcp/22/public");
-        assert_eq!(v[3].0, "udp/53/local");
+        assert_eq!(v[0].key(0), "tcp/22/public");
+        assert_eq!(v[0].detail(), "sshd on 0.0.0.0:22");
+        assert_eq!(v[1].key(0), "tcp/5432/local");
+        assert_eq!(v[2].key(0), "tcp/22/public");
+        assert_eq!(v[3].key(0), "udp/53/local");
+        assert_eq!(v[1].proc, "unknown process");
+    }
+
+    #[test]
+    fn ephemeral_ports_key_by_process_and_ignore_list_drops() {
+        let s = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nrapportd 1 k 8u IPv4 0x1 0t0 TCP *:53022 (LISTEN)\nrapportd 1 k 9u IPv4 0x1 0t0 TCP *:53023 (LISTEN)\nSpotify 2 k 9u IPv4 0x2 0t0 TCP *:57621 (LISTEN)\nsshd 3 k 9u IPv4 0x2 0t0 TCP *:22 (LISTEN)\n";
+        let rows = parse_lsof(s);
+        // Two rapportd ports collapse into one key; the detail keeps the real port.
+        assert_eq!(rows[0].key(49152), "tcp/ephemeral/public by rapportd");
+        assert_eq!(rows[1].key(49152), "tcp/ephemeral/public by rapportd");
+        assert_eq!(rows[1].detail(), "rapportd on *:53023");
+        assert_eq!(rows[3].key(49152), "tcp/22/public");
+        // Rule off: back to per-number keys.
+        assert_eq!(rows[0].key(0), "tcp/53022/public");
+
+        let cfg = Config {
+            ports_ignore: vec!["rapportd".into()],
+            ..Config::default()
+        };
+        let facts = port_facts(&rows, &cfg);
+        let keys: Vec<&str> = facts.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, vec!["tcp/ephemeral/public by Spotify", "tcp/22/public"]);
     }
 
     #[test]
     fn lsof_listen() {
         let s = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nControlCe 1 k 8u IPv4 0x1 0t0 TCP *:7000 (LISTEN)\nnode 2 k 9u IPv4 0x2 0t0 TCP 127.0.0.1:3000 (LISTEN)\n";
         let v = parse_lsof(s);
-        assert_eq!(v[0].0, "tcp/7000/public");
-        assert_eq!(v[1].0, "tcp/3000/local");
+        assert_eq!(v[0].key(49152), "tcp/7000/public");
+        assert_eq!(v[1].key(49152), "tcp/3000/local");
+        assert_eq!(v[0].detail(), "ControlCe on *:7000");
     }
 
     #[test]

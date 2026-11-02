@@ -43,7 +43,7 @@ Findings have a severity: `info`, `warn` or `critical`. Critical findings are se
 | `swap` | Swap over 80% full, or actively paging out between runs, with the **top swap-using processes** named | warn |
 | `load` | 5-minute load per core over 1.5 (warn) or 3.0 (critical) | warn / critical |
 | `failed_units` | systemd units in a failed state | warn |
-| `ports` | A **new listening port** compared with the baseline: public is critical, loopback-only is info | critical / info |
+| `ports` | A **new listening port** compared with the baseline: public is critical, loopback-only is info. Ports from 49152 up are ephemeral and tracked per process (`tcp/ephemeral/public by rapportd`), so a service that picks a fresh high port on every restart is one entry, not a new alert each time | critical / info |
 | `users` | A new account that can log in, or a new member of `sudo`, `admin` or `wheel` | critical |
 | `authkeys` | A new or changed SSH `authorized_keys` entry for any user | critical |
 | `ssh_logins` | A successful SSH login from a user and address never seen before; a spike of failed attempts | warn |
@@ -190,6 +190,8 @@ Everything is optional. The file is `/etc/server-watch/config.toml` (or `~/.conf
 name = "web-1"                 # shown in alerts, default is the hostname
 disable = ["suid"]             # skip checks by name (see the table above)
 disk_ignore = ["/mnt/backup"]  # mount points the disk check skips
+ports_ignore = ["rapportd"]    # processes whose listening ports are never reported
+ports_ephemeral_from = 49152   # ports from here up are keyed by process, not number (0 = off)
 
 [thresholds]
 disk_warn = 80
@@ -207,6 +209,8 @@ immediate = "critical"         # "warn" sends warnings right away too
 reminder_hours = 24
 escalate_after_hours = 72
 resolved = true
+confirm_runs = 2               # RAM, load and paging spikes must repeat this many runs before an alert
+clear_runs = 3                 # and, once sent, stay clear this many runs before "resolved" (hysteresis)
 ```
 
 Set `SERVER_WATCH_DIR=/some/dir` to relocate config, state and logs (useful for testing).

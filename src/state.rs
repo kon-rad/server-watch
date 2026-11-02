@@ -18,6 +18,9 @@ pub struct Tracked {
     /// Consecutive runs this finding has been present.
     #[serde(default)]
     pub runs: u32,
+    /// Consecutive runs a sent transient finding has been absent (hysteresis before resolve).
+    #[serde(default)]
+    pub missing_runs: u32,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -81,6 +84,7 @@ pub fn reconcile(st: &mut State, current: Vec<Finding>, now: u64, cfg: &NotifyCf
                 last_notified: 0,
                 notified_sev: None,
                 runs: 0,
+                missing_runs: 0,
             }
         });
         let age = now.saturating_sub(t.first_seen);
@@ -95,6 +99,7 @@ pub fn reconcile(st: &mut State, current: Vec<Finding>, now: u64, cfg: &NotifyCf
         t.finding = f.clone();
         t.last_seen = now;
         t.runs += 1;
+        t.missing_runs = 0;
         let confirmed = !is_transient(&f.id) || t.runs >= cfg.confirm_runs;
         let worse = t.notified_sev.is_none_or(|n| f.severity > n);
         let remind = t.notified_sev.is_some()
@@ -110,6 +115,16 @@ pub fn reconcile(st: &mut State, current: Vec<Finding>, now: u64, cfg: &NotifyCf
         .cloned()
         .collect();
     for k in gone {
+        // A sent RAM/load/paging alert must stay clear `clear_runs` runs before it resolves,
+        // or a reading hovering at the threshold sends alert, resolved, alert all day.
+        if is_transient(&k) {
+            if let Some(t) = st.findings.get_mut(&k) {
+                if t.notified_sev.is_some() && t.missing_runs + 1 < cfg.clear_runs {
+                    t.missing_runs += 1;
+                    continue;
+                }
+            }
+        }
         if let Some(t) = st.findings.remove(&k) {
             d.events
                 .push(json!({"event":"resolved","id":t.finding.id,"title":t.finding.title}));
@@ -250,6 +265,52 @@ mod tests {
         assert_eq!(d.notify.len(), 1); // send "fails": mark_notified not called
         let d = reconcile(&mut st, vec![f("a", Severity::Critical)], 600, &cfg());
         assert_eq!(d.notify.len(), 1);
+    }
+
+    #[test]
+    fn transient_resolves_only_after_clear_runs() {
+        let c = cfg(); // confirm_runs 2, clear_runs 3
+        let mut st = State::default();
+        reconcile(&mut st, vec![f("memory", Severity::Critical)], 0, &c);
+        let d = reconcile(&mut st, vec![f("memory", Severity::Critical)], 600, &c);
+        assert_eq!(d.notify.len(), 1);
+        mark_notified(&mut st, &d.notify, 600);
+        // Clear for two runs: still open, nothing sent.
+        let d = reconcile(&mut st, vec![], 1200, &c);
+        assert!(d.resolved.is_empty() && st.findings.contains_key("memory"));
+        let d = reconcile(&mut st, vec![], 1800, &c);
+        assert!(d.resolved.is_empty() && st.findings.contains_key("memory"));
+        // Back at the threshold: the same open alert, no second message, counter resets.
+        let d = reconcile(&mut st, vec![f("memory", Severity::Critical)], 2400, &c);
+        assert!(d.notify.is_empty());
+        assert_eq!(st.findings["memory"].missing_runs, 0);
+        // Clear for three runs in a row: one resolved message.
+        reconcile(&mut st, vec![], 3000, &c);
+        reconcile(&mut st, vec![], 3600, &c);
+        let d = reconcile(&mut st, vec![], 4200, &c);
+        assert_eq!(d.resolved.len(), 1);
+        assert!(!st.findings.contains_key("memory"));
+    }
+
+    #[test]
+    fn unsent_transient_drops_at_once() {
+        let c = cfg();
+        let mut st = State::default();
+        // One run at the threshold, never confirmed, never sent: forgotten on the next run,
+        // so two isolated dips 20 minutes apart do not add up to an alert.
+        reconcile(&mut st, vec![f("memory", Severity::Critical)], 0, &c);
+        let d = reconcile(&mut st, vec![], 600, &c);
+        assert!(d.resolved.is_empty() && !st.findings.contains_key("memory"));
+    }
+
+    #[test]
+    fn non_transient_resolves_at_once() {
+        let c = cfg();
+        let mut st = State::default();
+        let d = reconcile(&mut st, vec![f("new:ports:tcp/9/public", Severity::Critical)], 0, &c);
+        mark_notified(&mut st, &d.notify, 0);
+        let d = reconcile(&mut st, vec![], 600, &c);
+        assert_eq!(d.resolved.len(), 1);
     }
 
     #[test]

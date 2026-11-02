@@ -52,6 +52,9 @@ pub struct NotifyCfg {
     pub resolved: bool,
     /// RAM, load and paging spikes must show in this many runs in a row before an alert.
     pub confirm_runs: u32,
+    /// Once such a spike was sent, it must stay clear this many runs in a row before it is
+    /// called resolved. Stops the alert / resolved / alert flapping around a threshold.
+    pub clear_runs: u32,
 }
 
 impl Default for NotifyCfg {
@@ -62,6 +65,7 @@ impl Default for NotifyCfg {
             escalate_after_hours: 72,
             resolved: true,
             confirm_runs: 2,
+            clear_runs: 3,
         }
     }
 }
@@ -76,7 +80,7 @@ impl NotifyCfg {
     }
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
     /// Name shown in alerts. Default: the hostname.
@@ -87,6 +91,26 @@ pub struct Config {
     pub disable: Vec<String>,
     /// Mount points (prefix match) the disk check skips, e.g. read-only disk images.
     pub disk_ignore: Vec<String>,
+    /// Process names whose listening ports are never reported, e.g. ["rapportd"].
+    pub ports_ignore: Vec<String>,
+    /// Ports at or above this number are ephemeral: they are tracked per process
+    /// ("tcp/ephemeral/public by rapportd"), not per port number, because the number
+    /// changes every time the process restarts. 0 turns this off.
+    pub ports_ephemeral_from: u32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            thresholds: Thresholds::default(),
+            notify: NotifyCfg::default(),
+            disable: Vec::new(),
+            disk_ignore: Vec::new(),
+            ports_ignore: Vec::new(),
+            ports_ephemeral_from: 49152,
+        }
+    }
 }
 
 impl Config {
@@ -166,6 +190,18 @@ mod tests {
         let c: Config = toml::from_str("").unwrap();
         assert_eq!(c.thresholds.disk_crit, 90);
         assert!(c.enabled("suid"));
+        assert_eq!(c.ports_ephemeral_from, 49152);
+        assert_eq!(c.notify.clear_runs, 3);
+    }
+
+    #[test]
+    fn port_options_parse() {
+        let c: Config =
+            toml::from_str("ports_ignore=[\"rapportd\"]\nports_ephemeral_from=0\n[notify]\nclear_runs=1")
+                .unwrap();
+        assert_eq!(c.ports_ignore, vec!["rapportd".to_string()]);
+        assert_eq!(c.ports_ephemeral_from, 0);
+        assert_eq!(c.notify.clear_runs, 1);
     }
 
     #[test]

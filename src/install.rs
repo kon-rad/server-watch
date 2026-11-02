@@ -121,6 +121,8 @@ pub const SAMPLE_CONFIG: &str = "# server-watch config. Every setting is optiona
 # name = \"my-server\"          # shown in alerts, default is the hostname\n\
 # disable = [\"suid\"]          # skip checks by name\n\
 # disk_ignore = [\"/mnt/backup\"]  # mount points the disk check skips\n\
+# ports_ignore = [\"rapportd\"]   # processes whose listening ports are never reported\n\
+# ports_ephemeral_from = 49152   # ports from here up are tracked per process, not per number (0 = off)\n\
 \n\
 # [thresholds]\n\
 # disk_warn = 80\n# disk_crit = 90\n# mem_avail_warn = 15\n# mem_avail_crit = 8\n\
@@ -128,7 +130,8 @@ pub const SAMPLE_CONFIG: &str = "# server-watch config. Every setting is optiona
 \n\
 # [notify]\n\
 # immediate = \"critical\"      # \"warn\" sends warnings right away too\n\
-# reminder_hours = 24\n# escalate_after_hours = 72\n# resolved = true\n# confirm_runs = 2        # RAM, load and paging spikes must repeat this many runs\n";
+# reminder_hours = 24\n# escalate_after_hours = 72\n# resolved = true\n# confirm_runs = 2        # RAM, load and paging spikes must repeat this many runs\n\
+# clear_runs = 3          # and, once sent, stay clear this many runs before they resolve\n";
 
 pub const ENV_TEMPLATE: &str = "# Secrets for server-watch. Keep this file mode 600.\n\
 SERVER_WATCH_TELEGRAM_TOKEN=\nSERVER_WATCH_TELEGRAM_CHAT_ID=\n# SERVER_WATCH_WEBHOOK_URL=\n";
