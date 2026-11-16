@@ -190,15 +190,17 @@ mod tests {
         let c: Config = toml::from_str("").unwrap();
         assert_eq!(c.thresholds.disk_crit, 90);
         assert!(c.enabled("suid"));
+        assert!(c.ports_ignore.is_empty());
         assert_eq!(c.ports_ephemeral_from, 49152);
         assert_eq!(c.notify.clear_runs, 3);
     }
 
     #[test]
     fn port_options_parse() {
-        let c: Config =
-            toml::from_str("ports_ignore=[\"rapportd\"]\nports_ephemeral_from=0\n[notify]\nclear_runs=1")
-                .unwrap();
+        let c: Config = toml::from_str(
+            "ports_ignore=[\"rapportd\"]\nports_ephemeral_from=0\n[notify]\nclear_runs=1",
+        )
+        .unwrap();
         assert_eq!(c.ports_ignore, vec!["rapportd".to_string()]);
         assert_eq!(c.ports_ephemeral_from, 0);
         assert_eq!(c.notify.clear_runs, 1);

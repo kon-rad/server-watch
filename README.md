@@ -190,7 +190,7 @@ Everything is optional. The file is `/etc/server-watch/config.toml` (or `~/.conf
 name = "web-1"                 # shown in alerts, default is the hostname
 disable = ["suid"]             # skip checks by name (see the table above)
 disk_ignore = ["/mnt/backup"]  # mount points the disk check skips
-ports_ignore = ["rapportd"]    # processes whose listening ports are never reported
+ports_ignore = ["rapportd", "sharingd"] # optional exact process names to exclude from the ports check
 ports_ephemeral_from = 49152   # ports from here up are keyed by process, not number (0 = off)
 
 [thresholds]
@@ -214,6 +214,12 @@ clear_runs = 3                 # and, once sent, stay clear this many runs befor
 ```
 
 Set `SERVER_WATCH_DIR=/some/dir` to relocate config, state and logs (useful for testing).
+
+### Port noise filter
+
+On a Mac with Apple Continuity enabled, `rapportd` and `sharingd` can open changing public listening ports. Set `ports_ignore = ["rapportd", "sharingd"]` if those processes are expected on that host. Matching uses the exact process name reported by `lsof`; the setting is empty by default, so no process is excluded on macOS or Linux. A new public port owned by any other process remains a critical finding on macOS.
+
+The explicit process list is the recommended filter because it is narrow and can be reviewed per host. Ignoring every high port would hide an unexpected listener such as `nc`. The trade-off is that an ignored process's ports are absent from port findings, including a fixed port; review the list when a process name changes. The separate `ports_ephemeral_from` setting groups changing high ports by process and does not suppress them.
 
 ## What it is not
 

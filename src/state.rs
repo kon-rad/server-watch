@@ -148,7 +148,15 @@ pub fn mark_notified(st: &mut State, sent: &[Finding], now: u64) {
 /// How a fact set turns into findings when something new appears.
 fn policy(set: &str, key: &str) -> (&'static str, Severity, bool) {
     match set {
-        "ports" if key.ends_with("/public") => ("listening port", Severity::Critical, false),
+        "ports"
+            if key.ends_with("/public")
+                || (cfg!(target_os = "macos")
+                    && key
+                        .split_once(" by ")
+                        .is_some_and(|(socket, _)| socket.ends_with("/public"))) =>
+        {
+            ("listening port", Severity::Critical, false)
+        }
         "ports" => ("local listening port", Severity::Info, false),
         "users" => ("login user", Severity::Critical, false),
         "admins" => ("admin group member", Severity::Critical, false),
@@ -307,7 +315,12 @@ mod tests {
     fn non_transient_resolves_at_once() {
         let c = cfg();
         let mut st = State::default();
-        let d = reconcile(&mut st, vec![f("new:ports:tcp/9/public", Severity::Critical)], 0, &c);
+        let d = reconcile(
+            &mut st,
+            vec![f("new:ports:tcp/9/public", Severity::Critical)],
+            0,
+            &c,
+        );
         mark_notified(&mut st, &d.notify, 0);
         let d = reconcile(&mut st, vec![], 600, &c);
         assert_eq!(d.resolved.len(), 1);
@@ -356,6 +369,32 @@ mod tests {
         assert!(found.iter().any(|x| x.severity == Severity::Info));
         accept_baseline(&mut st, &facts);
         assert!(diff_baseline(&mut st, &facts).0.is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ignored_continuity_ports_do_not_hide_new_public_process() {
+        use crate::collect::{parse_lsof, port_facts};
+        use crate::config::Config;
+
+        // lsof -nP -iTCP -sTCP:LISTEN on macOS, with anonymized PID and user.
+        let lsof = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n\
+rapportd 101 user 8u IPv4 0x1 0t0 TCP *:53022 (LISTEN)\n\
+sharingd 102 user 9u IPv4 0x2 0t0 TCP *:53023 (LISTEN)\n\
+nc 103 user 10u IPv4 0x3 0t0 TCP *:53024 (LISTEN)\n";
+        let cfg: Config = toml::from_str("ports_ignore = [\"rapportd\", \"sharingd\"]").unwrap();
+        let mut facts = Facts::new();
+        facts.insert(
+            "ports".into(),
+            port_facts(&parse_lsof(lsof), &cfg).into_iter().collect(),
+        );
+        let mut state = State::default();
+        state.baseline.insert("ports".into(), BTreeSet::new());
+
+        let (found, _) = diff_baseline(&mut state, &facts);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "new:ports:tcp/ephemeral/public by nc");
+        assert_eq!(found[0].severity, Severity::Critical);
     }
 
     #[test]
