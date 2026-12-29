@@ -196,9 +196,10 @@ mod tests {
 
     #[test]
     fn port_options_parse() {
-        let c: Config =
-            toml::from_str("ports_ignore=[\"rapportd\"]\nports_ephemeral_from=0\n[notify]\nclear_runs=1")
-                .unwrap();
+        let c: Config = toml::from_str(
+            "ports_ignore=[\"rapportd\"]\nports_ephemeral_from=0\n[notify]\nclear_runs=1",
+        )
+        .unwrap();
         assert_eq!(c.ports_ignore, vec!["rapportd".to_string()]);
         assert_eq!(c.ports_ephemeral_from, 0);
         assert_eq!(c.notify.clear_runs, 1);

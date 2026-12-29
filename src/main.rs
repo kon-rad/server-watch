@@ -4,6 +4,7 @@ mod finding;
 mod install;
 mod logs;
 mod notify;
+mod rapid;
 mod report;
 mod state;
 mod util;
@@ -30,6 +31,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Continuously monitor Linux intrusion indicators and alert via Telegram
+    Watch,
     /// Collect facts, compare to the last run, alert on anything new or worse
     Check {
         /// Also run the slow checks (setuid scan, sshd config, firewall, blocker)
@@ -232,6 +235,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
     let app = App { cfg, paths, host };
 
     match cli.cmd {
+        Cmd::Watch => return rapid::watch(&app).map(|()| ExitCode::SUCCESS),
         Cmd::Check {
             deep,
             json,

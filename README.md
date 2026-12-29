@@ -238,3 +238,20 @@ Collectors are small functions in `src/collect.rs` that read one thing and retur
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Rapid Linux alerts (v0.1.3)
+
+After installing the normal timers and configuring Telegram, install the optional Linux service as root. The unit expects the binary at /usr/local/bin/server-watch.
+
+```sh
+sudo install -m 644 contrib/server-watch-rapid.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now server-watch-rapid
+sudo journalctl -u server-watch-rapid -n 20
+```
+
+The first scan records file metadata. Every three seconds after each scan, the watcher looks for changes to cron, at jobs, authorized keys, SSH and sudo configuration, passwd, the loader preload file and top-level systemd entries. It also checks for temporary or memory-backed executables, common interpreters running temporary scripts, and 32 or more simultaneous public IPv4 peers per UID on high local ports. Review matches before acting. Legitimate deployments and maintenance can trigger these rules.
+
+The watcher sends Telegram independently from scheduled checks. It keeps pending alerts in /var/lib/server-watch/rapid.json across restarts, retries failed delivery and groups repeats by path or UID and image for one hour. Messages omit command lines and file contents. Stop with `sudo systemctl disable --now server-watch-rapid`.
+
+This is polling. Brief activity, nested changes, IPv6 traffic and command strings can escape detection. A compromised root account or a disconnected host can silence local monitoring. Use an independent heartbeat for outage detection.

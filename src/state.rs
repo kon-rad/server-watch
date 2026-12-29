@@ -307,7 +307,12 @@ mod tests {
     fn non_transient_resolves_at_once() {
         let c = cfg();
         let mut st = State::default();
-        let d = reconcile(&mut st, vec![f("new:ports:tcp/9/public", Severity::Critical)], 0, &c);
+        let d = reconcile(
+            &mut st,
+            vec![f("new:ports:tcp/9/public", Severity::Critical)],
+            0,
+            &c,
+        );
         mark_notified(&mut st, &d.notify, 0);
         let d = reconcile(&mut st, vec![], 600, &c);
         assert_eq!(d.resolved.len(), 1);
