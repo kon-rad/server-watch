@@ -1153,7 +1153,10 @@ mod tests {
         };
         let facts = port_facts(&rows, &cfg);
         let keys: Vec<&str> = facts.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(keys, vec!["tcp/ephemeral/public by Spotify", "tcp/22/public"]);
+        assert_eq!(
+            keys,
+            vec!["tcp/ephemeral/public by Spotify", "tcp/22/public"]
+        );
     }
 
     #[test]
